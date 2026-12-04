@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+*.bak*
+bateria-tray/bateria-tray
+bateria-tray/bateria-tray.desktop

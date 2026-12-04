@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Placa de vídeo (bandeja)
+Comment=Ícone na barra superior para ligar/desligar a NVIDIA
+Exec=@HOME@/.local/bin/gpu-tray
+Icon=video-display-symbolic
+Terminal=false
+X-GNOME-Autostart-enabled=true

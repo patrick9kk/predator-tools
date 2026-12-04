@@ -1,0 +1,10 @@
+[Unit]
+Description=Perfil de desempenho da CPU (restaura no boot e ao voltar da suspensão)
+After=multi-user.target system76-power.service suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/predator-helper power-restore
+
+[Install]
+WantedBy=multi-user.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

@@ -1,0 +1,2 @@
+# Ao ligar/tirar o carregador, ajusta o perfil de desempenho (Bateria <-> anterior)
+SUBSYSTEM=="power_supply", ATTR{type}=="Mains", ACTION=="change", RUN+="/usr/bin/systemctl --no-block start predator-ac.service"

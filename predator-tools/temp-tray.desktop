@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Temperatura (bandeja)
+Comment=Ícone na barra superior com temperatura e curva de ventoinha
+Exec=@HOME@/.local/bin/temp-tray
+Icon=temp-tray-warm-symbolic
+Terminal=false
+X-GNOME-Autostart-enabled=true

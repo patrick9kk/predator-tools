@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Root helper for Acer Predator PHN16-72: keyboard RGB (via acpi_call/WMI) and fans (acer_wmi hwmon).
+
+Usage (as root, normally through pkexec):
+  predator-helper fan <1|2|all> auto|max|<0-100>
+  predator-helper profile <low-power|quiet|balanced|balanced-performance|performance>
+  predator-helper kb-static <brightness 0-100> <hex z1> <hex z2> <hex z3> <hex z4>
+  predator-helper kb-effect <mode 1-7> <speed 0-9> <brightness 0-100> <direction 1|2> <hex color>
+  predator-helper kb-off
+  predator-helper power <auto|bateria|eco|desempenho|maximo>
+  predator-helper power-restore
+  predator-helper ac-change
+  predator-helper restore
+"""
+import glob
+import json
+import os
+import sys
+
+STATE_FILE = "/etc/predator-control.json"
+ACPI_CALL = "/proc/acpi/call"
+WMI_METHOD = r"\_SB.PC00.WMID.WMBH"
+METHOD_KB_STATIC = 6      # per-zone static color (u64: zone mask, r, g, b)
+METHOD_KB_EFFECT = 20     # global backlight mode/effect (16-byte buffer)
+METHOD_SYS_INFO = 5       # gaming sys info (poll antes de armar)
+METHOD_GAMING_LED = 2     # liga/arma zonas do teclado
+PROFILES = ["low-power", "quiet", "balanced", "balanced-performance", "performance"]
+
+
+def die(msg):
+    print(f"erro: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def hwmon_dir():
+    for d in glob.glob("/sys/class/hwmon/hwmon*"):
+        try:
+            if open(f"{d}/name").read().strip() == "acer":
+                return d
+        except OSError:
+            pass
+    die("hwmon do acer_wmi não encontrado")
+
+
+def write(path, value):
+    with open(path, "w") as f:
+        f.write(str(value))
+
+
+def load_state():
+    try:
+        with open(STATE_FILE) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state):
+    with open(STATE_FILE, "w") as f:
+        json.dump(state, f, indent=2)
+    os.chmod(STATE_FILE, 0o644)
+
+
+def parse_hex(c):
+    c = c.lstrip("#")
+    if len(c) != 6:
+        die(f"cor inválida: {c}")
+    return [int(c[i:i + 2], 16) for i in (0, 2, 4)]
+
+
+def clamp(v, lo, hi):
+    return max(lo, min(hi, int(v)))
+
+
+# ---------- WMI via acpi_call ----------
+def wmi_call(method_id, payload):
+    if not os.path.exists(ACPI_CALL):
+        os.system("modprobe acpi_call >/dev/null 2>&1")
+    if not os.path.exists(ACPI_CALL):
+        die("módulo acpi_call não carregado (rode o install.sh)")
+    buf = "b" + "".join(f"{b:02x}" for b in payload)
+    write(ACPI_CALL, f"{WMI_METHOD} 0 {method_id} {buf}")
+    res = open(ACPI_CALL).read().strip("\x00\n ")
+    if res.startswith("Error"):
+        die(f"ACPI: {res}")
+    return res
+
+
+def kb_arm():
+    """Arma as 4 zonas do teclado (PHN16-72 ignora os comandos de LED sem isso)."""
+    wmi_call(METHOD_SYS_INFO, [0] * 8)
+    wmi_call(METHOD_GAMING_LED, [0x08, 0, 0, 0, 0, 0x0F, 0, 0])   # SET_ON | ALL_ZONES
+
+
+def kb_effect(mode, speed, brightness, direction, rgb, arm=True):
+    if arm:
+        kb_arm()
+    r, g, b = rgb
+    # byte 3 = 8 é obrigatório neste firmware para os efeitos acenderem
+    payload = [mode, speed, brightness, 8 if mode else 0, direction,
+               r, g, b, 3 if mode == 0 else 0, 1, 0, 0, 0, 0, 0, 0]
+    return wmi_call(METHOD_KB_EFFECT, payload)
+
+
+def kb_static(brightness, zones):
+    kb_arm()
+    kb_effect(0, 0, brightness, 0, (0, 0, 0), arm=False)
+    for i, (r, g, b) in enumerate(zones):
+        wmi_call(METHOD_KB_STATIC, [1 << i, r, g, b, 0, 0, 0, 0])
+
+
+# ---------- fans / profile ----------
+def set_fan(which, value):
+    d = hwmon_dir()
+    fans = ["1", "2"] if which == "all" else [which]
+    for n in fans:
+        if n not in ("1", "2"):
+            die("fan deve ser 1, 2 ou all")
+        if value == "auto":
+            write(f"{d}/pwm{n}_enable", 2)
+        else:
+            pct = 100 if value == "max" else clamp(value, 0, 100)
+            write(f"{d}/pwm{n}_enable", 1)
+            write(f"{d}/pwm{n}", round(pct * 255 / 100))
+
+
+def set_profile(name):
+    if name not in PROFILES:
+        die(f"perfil inválido: {name}")
+    path = "/sys/firmware/acpi/platform_profile"
+    write(path, name)
+
+
+# ---------- limite de potência da CPU (independente da placa de vídeo) ----------
+# perfil: (PL1 W, PL2 W, turbo, platform_profile). "desempenho" = padrão de fábrica.
+# Não usar low-power (Eco): o firmware apaga o LED do teclado nesse modo.
+POWER_PROFILES = {
+    "bateria":    (35, 45, False, "quiet"),
+    "eco":        (90, 130, True, "balanced"),
+    "desempenho": (200, 157, True, "balanced"),
+    "maximo":     (200, 200, True, "performance"),
+}
+RAPL = ["/sys/class/powercap/intel-rapl:0", "/sys/class/powercap/intel-rapl-mmio:0"]
+
+
+def gpu_default():
+    import subprocess
+    try:
+        gfx = subprocess.run(["system76-power", "graphics"], capture_output=True, text=True, timeout=10).stdout.strip()
+    except Exception:
+        gfx = "integrated"
+    return "eco" if gfx == "integrated" else "desempenho"
+
+
+def auto_mode():
+    """Automático: sem carregador -> bateria; no carregador segue a placa (NVIDIA desligada -> eco, ligada -> desempenho)."""
+    return gpu_default() if on_ac() else "bateria"
+
+
+def set_power(mode, state):
+    eff = auto_mode() if mode == "auto" else mode
+    if eff not in POWER_PROFILES:
+        die("perfil deve ser auto, " + ", ".join(POWER_PROFILES))
+    pl1, pl2, turbo, plat = POWER_PROFILES[eff]
+    for r in RAPL:
+        if os.path.isdir(r):
+            write(f"{r}/constraint_0_power_limit_uw", pl1 * 1000000)
+            write(f"{r}/constraint_1_power_limit_uw", pl2 * 1000000)
+    try:
+        write("/sys/devices/system/cpu/intel_pstate/no_turbo", 0 if turbo else 1)
+    except OSError:
+        pass
+    set_profile(plat)
+    state["profile"] = plat
+    state["power"] = mode
+    if mode == "auto":
+        state["power_eff"] = eff
+        state.pop("power_ac", None)
+    else:
+        state.pop("power_eff", None)
+    print(eff)
+    return eff
+
+
+def on_ac():
+    for d in glob.glob("/sys/class/power_supply/*"):
+        try:
+            if open(f"{d}/type").read().strip() == "Mains":
+                return open(f"{d}/online").read().strip() == "1"
+        except OSError:
+            pass
+    return True
+
+
+def ac_sync(state):
+    """Automático: reavalia. Manual: sem carregador -> bateria (guarda o anterior); com carregador -> volta ao anterior."""
+    if state.get("power") == "auto":
+        if state.get("power_eff") != auto_mode():
+            set_power("auto", state)
+            return True
+        return False
+    if not on_ac():
+        if "power_ac" not in state and state.get("power") != "bateria":
+            state["power_ac"] = state.get("power", "auto")
+            set_power("bateria", state)
+            return True
+    elif "power_ac" in state:
+        set_power(state.pop("power_ac"), state)
+        return True
+    return False
+
+
+# ---------- commands ----------
+def apply_state(state):
+    if "power" in state:
+        set_power(state["power"], state)
+    elif "profile" in state:
+        set_profile(state["profile"])
+    for n in ("1", "2"):
+        v = state.get(f"fan{n}")
+        if v is not None:
+            set_fan(n, v)
+    apply_kb(state)
+
+
+def apply_kb(state):
+    kb = state.get("kb")
+    if kb:
+        if kb["type"] == "static":
+            kb_static(kb["brightness"], [parse_hex(z) for z in kb["zones"]])
+        elif kb["type"] == "effect":
+            kb_effect(kb["mode"], kb["speed"], kb["brightness"], kb["direction"], parse_hex(kb["color"]))
+        elif kb["type"] == "off":
+            kb_effect(0, 0, 0, 0, (0, 0, 0))
+
+
+def main(argv):
+    if os.geteuid() != 0:
+        die("precisa ser executado como root")
+    if not argv:
+        die(__doc__)
+    cmd, args = argv[0], argv[1:]
+    state = load_state()
+
+    if cmd == "fan" and len(args) == 2:
+        set_fan(args[0], args[1])
+        for n in (["1", "2"] if args[0] == "all" else [args[0]]):
+            state[f"fan{n}"] = args[1]
+    elif cmd == "profile" and len(args) == 1:
+        set_profile(args[0])
+        state["profile"] = args[0]
+    elif cmd == "kb-static" and len(args) == 5:
+        br = clamp(args[0], 0, 100)
+        zones = [parse_hex(z) for z in args[1:]]
+        kb_static(br, zones)
+        state["kb"] = {"type": "static", "brightness": br, "zones": args[1:]}
+    elif cmd == "kb-effect" and len(args) == 5:
+        mode, speed = clamp(args[0], 1, 7), clamp(args[1], 0, 9)
+        br, direction = clamp(args[2], 0, 100), clamp(args[3], 1, 2)
+        kb_effect(mode, speed, br, direction, parse_hex(args[4]))
+        state["kb"] = {"type": "effect", "mode": mode, "speed": speed,
+                       "brightness": br, "direction": direction, "color": args[4]}
+    elif cmd == "kb-off":
+        kb_effect(0, 0, 0, 0, (0, 0, 0))
+        state["kb"] = {"type": "off"}
+    elif cmd == "power" and len(args) == 1:
+        set_power(args[0], state)
+        save_state(state)
+        apply_kb(state)
+        return
+    elif cmd == "power-restore":   # boot / volta da suspensão
+        set_power(state.get("power", "auto"), state)
+        ac_sync(state)
+        save_state(state)
+        apply_kb(state)
+        return
+    elif cmd == "ac-change":       # chamado pelo udev ao ligar/tirar o carregador
+        if ac_sync(state):
+            save_state(state)
+            apply_kb(state)
+        return
+    elif cmd == "restore":
+        apply_state(state)
+        return
+    else:
+        die(__doc__)
+    save_state(state)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

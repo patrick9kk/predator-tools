@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Alternar GPU NVIDIA
+Comment=Liga ou desliga a placa de vídeo dedicada
+Exec=@HOME@/.local/bin/alternar-gpu.sh
+Icon=video-display
+Terminal=false
+Categories=System;Settings;

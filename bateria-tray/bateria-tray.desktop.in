@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Bateria dos dispositivos
+Comment=Mostra a bateria de mouse, teclado, fones e outros dispositivos conectados
+Exec=@BIN@
+Icon=battery-symbolic
+Terminal=false
+X-GNOME-Autostart-enabled=true
