@@ -23,10 +23,25 @@ import sys
 import time
 
 MODE_DIR = "/run/fan-curve"
-CURVES = {
-    "1": [(50, 18), (60, 23), (70, 37), (78, 55), (85, 72), (90, 85), (95, 100)],
-    "2": [(50, 20), (60, 27), (70, 45), (78, 68), (83, 85), (87, 100)],
+CURVE_SETS = {   # escolhida em /run/fan-curve/curve (ícone da barra ou predator-helper fan-curve <nome>)
+    "silenciosa": {
+        "1": [(50, 18), (60, 23), (70, 37), (78, 55), (85, 72), (90, 85), (95, 100)],
+        "2": [(50, 20), (60, 27), (70, 45), (78, 68), (83, 85), (87, 100)],
+    },
+    "equilibrada": {
+        "1": [(50, 22), (60, 28), (70, 40), (78, 55), (85, 72), (90, 85), (95, 100)],
+        "2": [(50, 25), (60, 32), (70, 48), (78, 68), (83, 85), (87, 100)],
+    },
 }
+DEFAULT_CURVE = "silenciosa"
+
+
+def curve_set():
+    try:
+        name = open(f"{MODE_DIR}/curve").read().strip()
+    except OSError:
+        name = ""
+    return CURVE_SETS.get(name, CURVE_SETS[DEFAULT_CURVE])
 ALPHA = 0.2
 UP, UP_HOT, UP_FAST, DOWN = 3.0, 5.0, 10.0, 1.0   # %/s (normal, acima de 90 °C, emergência, descida)
 HOLD = 12                                 # s parado antes de começar a descer
@@ -103,7 +118,7 @@ class Fan:
             write(f"{self.H}/pwm{self.n}", pwm)
 
     def step(self, temp, emergency, fail, quiet, now):
-        pts = CURVES[self.n]
+        pts = curve_set()[self.n]
         shift = QUIET_SHIFT if quiet else 0.0
         if fail:
             self.cur = 100.0

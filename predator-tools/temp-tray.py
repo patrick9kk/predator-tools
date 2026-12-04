@@ -7,6 +7,9 @@ from gi.repository import GLib
 SNI, MENU = "org.kde.StatusNotifierItem", "com.canonical.dbusmenu"
 PROPS = "org.freedesktop.DBus.Properties"
 SERVICE = "fan-curve.service"
+HELPER = "/usr/local/libexec/predator-helper"
+CURVE_FILE = "/run/fan-curve/curve"
+CURVES = (("silenciosa", "Curva silenciosa"), ("equilibrada", "Curva equilibrada"))
 AVG_WINDOW = 6          # amostras (a cada 2 s) -> média dos últimos ~12 s
 _hist = collections.deque(maxlen=AVG_WINDOW)
 
@@ -23,6 +26,14 @@ def rd(path):
 
 ACER, CORE = hwmon("acer"), hwmon("coretemp")
 
+def current_curve():
+    try:
+        name = open(CURVE_FILE).read().strip()
+    except OSError:
+        name = ""
+    return name if name in dict(CURVES) else "silenciosa"
+
+
 def state():
     temps = [rd(f) for f in ([f"{CORE}/temp1_input"] if CORE else []) + (glob.glob(f"{ACER}/temp*_input") if ACER else [])]
     temps = [t // 1000 for t in temps if t]
@@ -35,7 +46,7 @@ def state():
     pwm = rd(f"{ACER}/pwm1") if ACER else None
     mode = rd(f"{ACER}/pwm1_enable") if ACER else None
     active = subprocess.run(["systemctl", "is-active", "--quiet", SERVICE]).returncode == 0
-    return t, f1, f2, pwm, mode, active
+    return t, f1, f2, pwm, mode, active, current_curve()   # a curva entra no estado: o menu atualiza ao trocar
 
 class Tray(dbus.service.Object):
     def __init__(self, bus):
@@ -67,7 +78,7 @@ class Tray(dbus.service.Object):
         return f"{self.st[0]} °C (média 12 s)" if self.st[0] is not None else "? °C"
 
     def fans_txt(self):
-        t, f1, f2, pwm, mode, _ = self.st
+        t, f1, f2, pwm, mode, *_ = self.st
         pct = f"{round(pwm * 100 / 255)}%" if pwm is not None else "?"
         modo = "curva" if mode == 1 else "automático (firmware)" if mode == 2 else str(mode)
         return f"Ventoinhas: {f1 or 0} / {f2 or 0} RPM — {pct} ({modo})"
@@ -115,6 +126,9 @@ class Menu(dbus.service.Object):
             (2, {"label": t.fans_txt(), "enabled": False}),
             (3, {"label": f"Curva de ventoinha: {'ativa' if t.active else 'desligada'}", "enabled": False}),
             (4, {"type": "separator"}),
+            *[(10 + k, {"label": label, "toggle-type": "radio", "toggle-state": int(name == current_curve()),
+                        "enabled": t.active}) for k, (name, label) in enumerate(CURVES)],
+            (6, {"type": "separator"}),
             (5, {"label": acao, "icon-name": "emblem-system-symbolic"}),
             (7, {"type": "separator"}),
             (8, {"label": "Sair", "icon-name": "application-exit-symbolic"}),
@@ -143,6 +157,9 @@ class Menu(dbus.service.Object):
         if i == 5:
             verb = "stop" if self.tray.active else "start"
             subprocess.Popen(["pkexec", "systemctl", verb, SERVICE])
+            for s in (2, 5, 10): GLib.timeout_add_seconds(s, lambda: self.tray.refresh() and False)
+        elif i - 10 in range(len(CURVES)):
+            subprocess.Popen(["pkexec", HELPER, "fan-curve", CURVES[i - 10][0]])
             for s in (2, 5, 10): GLib.timeout_add_seconds(s, lambda: self.tray.refresh() and False)
         elif i == 8: loop.quit()
 
