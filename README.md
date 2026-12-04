@@ -22,7 +22,7 @@ Clique no ícone para abrir o menu.
 
 | Arquivo | Função |
 |---|---|
-| `predator-tools/fan-curve.sh` + `fan-curve.service` | Curva de ventoinha por temperatura: 30% abaixo de 50 °C até 100% a 80 °C. Sobe rápido e desce devagar. Ao parar, devolve o controle ao firmware |
+| `predator-tools/fan-curve.sh` + `fan-curve.service` | Curva de ventoinha suave e progressiva: 25% até 45 °C, curva contínua até 100% a 85 °C (90 °C = 100% na hora). Temperatura suavizada; a velocidade sobe até 2%/s e desce 0,8%/s. Ao parar, devolve o controle ao firmware |
 | `predator-tools/cpu-power-limit.service` | Reaplica o perfil de desempenho no boot e ao voltar da suspensão |
 | `predator-tools/predator-ac.service` + `99-predator-ac.rules` | No modo Automático, troca o perfil ao ligar ou tirar o carregador |
 | `predator-control/predator-helper` | Helper root (via `pkexec`) que fala com o hardware: RGB do teclado (WMI/`acpi_call`), ventoinhas, perfis de energia. Guarda o estado em `/etc/predator-control.json` |
