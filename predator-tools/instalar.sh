@@ -10,10 +10,13 @@ desktop alternar-gpu.desktop ~/.local/share/applications/alternar-gpu.desktop
 command -v zenity >/dev/null || sudo apt install -y zenity
 python3 -c 'import dbus' 2>/dev/null || sudo apt install -y python3-dbus
 # Curva de ventoinha (sistema)
-sudo install -m755 fan-curve.sh /usr/local/bin/fan-curve.sh
+sudo install -m755 fan-curve.py /usr/local/bin/fan-curve
+sudo rm -f /usr/local/bin/fan-curve.sh
 sudo install -m644 fan-curve.service /etc/systemd/system/fan-curve.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now fan-curve.service
+sudo install -Dm755 ../predator-control/predator-helper /usr/local/libexec/predator-helper   # helper novo antes da curva (modos do app)
+sudo systemctl enable fan-curve.service
+sudo systemctl restart fan-curve.service
 sleep 6
 H=$(dirname "$(grep -l '^acer$' /sys/class/hwmon/hwmon*/name)")
 echo "=== Verificação ==="

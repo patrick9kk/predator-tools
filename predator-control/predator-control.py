@@ -212,17 +212,17 @@ class App(Gtk.Window):
             r = 3 + row * 2
             g.attach(Gtk.Label(label=name, xalign=0), 0, r, 1, 1)
             combo = Gtk.ComboBoxText()
-            for t in ("Automático", "Máximo", "Manual"):
+            for t in ("Curva suave (recomendado)", "Firmware", "Máximo", "Manual"):
                 combo.append_text(t)
             saved = self.state.get(f"fan{n}", "auto")
-            combo.set_active(0 if saved == "auto" else 1 if saved == "max" else 2)
+            combo.set_active({"auto": 0, "firmware": 1, "max": 2}.get(saved, 3))
             g.attach(combo, 1, r, 1, 1)
-            sc = self.scale(0, 100, int(saved) if saved not in ("auto", "max") else 60)
+            sc = self.scale(0, 100, int(saved) if saved.isdigit() else 60)
             sc.add_mark(0, Gtk.PositionType.BOTTOM, None)
             g.attach(Gtk.Label(label="Velocidade %", xalign=0), 0, r + 1, 1, 1)
             g.attach(sc, 1, r + 1, 2, 1)
-            combo.connect("changed", lambda c, s=sc: s.set_sensitive(c.get_active() == 2))
-            sc.set_sensitive(combo.get_active() == 2)
+            combo.connect("changed", lambda c, s=sc: s.set_sensitive(c.get_active() == 3))
+            sc.set_sensitive(combo.get_active() == 3)
             self.fan_widgets[n] = (combo, sc)
 
         apply = Gtk.Button(label="Aplicar fans")
@@ -232,14 +232,14 @@ class App(Gtk.Window):
 
         warn = Gtk.Label(xalign=0, wrap=True)
         warn.set_markup("<small>⚠ Em Manual, valores baixos podem superaquecer o notebook sob carga. "
-                        "Use Automático no dia a dia.</small>")
+                        "Use a Curva suave no dia a dia.</small>")
         g.attach(warn, 0, 8, 3, 1)
         return g
 
     def apply_fans(self, *_):
         cmds = []
         for n, (combo, sc) in self.fan_widgets.items():
-            v = ["auto", "max", str(int(sc.get_value()))][combo.get_active()]
+            v = ["auto", "firmware", "max", str(int(sc.get_value()))][combo.get_active()]
             cmds.append((n, v))
 
         self.status.set_text("Aplicando…")

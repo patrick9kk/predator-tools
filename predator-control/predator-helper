@@ -2,7 +2,7 @@
 """Root helper for Acer Predator PHN16-72: keyboard RGB (via acpi_call/WMI) and fans (acer_wmi hwmon).
 
 Usage (as root, normally through pkexec):
-  predator-helper fan <1|2|all> auto|max|<0-100>
+  predator-helper fan <1|2|all> auto|firmware|max|<0-100>   (auto = curva suave do fan-curve.service)
   predator-helper profile <low-power|quiet|balanced|balanced-performance|performance>
   predator-helper kb-static <brightness 0-100> <hex z1> <hex z2> <hex z3> <hex z4>
   predator-helper kb-effect <mode 1-7> <speed 0-9> <brightness 0-100> <direction 1|2> <hex color>
@@ -110,18 +110,34 @@ def kb_static(brightness, zones):
 
 
 # ---------- fans / profile ----------
+FAN_MODE_DIR = "/run/fan-curve"   # lido pelo fan-curve.service a cada segundo
+
+
+def curve_running():
+    import subprocess
+    return subprocess.run(["systemctl", "is-active", "--quiet", "fan-curve.service"]).returncode == 0
+
+
 def set_fan(which, value):
     d = hwmon_dir()
     fans = ["1", "2"] if which == "all" else [which]
+    if value not in ("auto", "firmware", "max"):
+        value = str(clamp(value, 0, 100))      # normalizado: é o que vai para o hardware e para o estado salvo
+    os.makedirs(FAN_MODE_DIR, exist_ok=True)
     for n in fans:
         if n not in ("1", "2"):
             die("fan deve ser 1, 2 ou all")
-        if value == "auto":
+        with open(f"{FAN_MODE_DIR}/fan{n}", "w") as f:   # o serviço da curva respeita este modo
+            f.write(value)
+        if value == "auto" and curve_running():
+            continue                                    # a curva assume no próximo segundo
+        if value in ("auto", "firmware"):
             write(f"{d}/pwm{n}_enable", 2)
         else:
-            pct = 100 if value == "max" else clamp(value, 0, 100)
+            pct = 100 if value == "max" else int(value)
             write(f"{d}/pwm{n}_enable", 1)
             write(f"{d}/pwm{n}", round(pct * 255 / 100))
+    return value
 
 
 def set_profile(name):
@@ -243,9 +259,9 @@ def main(argv):
     state = load_state()
 
     if cmd == "fan" and len(args) == 2:
-        set_fan(args[0], args[1])
+        v = set_fan(args[0], args[1])
         for n in (["1", "2"] if args[0] == "all" else [args[0]]):
-            state[f"fan{n}"] = args[1]
+            state[f"fan{n}"] = v
     elif cmd == "profile" and len(args) == 1:
         set_profile(args[0])
         state["profile"] = args[0]

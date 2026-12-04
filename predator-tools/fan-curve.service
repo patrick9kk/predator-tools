@@ -1,10 +1,11 @@
 [Unit]
-Description=Curva de ventoinha por temperatura (Acer Predator)
+Description=Curva de ventoinha suave e progressiva (Acer Predator)
 After=multi-user.target
 
 [Service]
-ExecStart=/usr/local/bin/fan-curve.sh
-ExecStopPost=/bin/sh -c 'for f in /sys/class/hwmon/hwmon*/name; do grep -q "^acer$" $f && d=$(dirname $f) && echo 2 > $d/pwm1_enable && echo 2 > $d/pwm2_enable; done'
+ExecStart=/usr/bin/python3 -I /usr/local/bin/fan-curve
+ExecStopPost=/bin/sh -c 'for f in /sys/class/hwmon/hwmon*/name; do grep -q "^acer$" "$f" && d=$(dirname "$f") && echo 2 > "$d/pwm1_enable" && echo 2 > "$d/pwm2_enable"; done; true'
+WorkingDirectory=/
 Restart=always
 RestartSec=3
 
